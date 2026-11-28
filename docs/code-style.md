@@ -150,7 +150,10 @@ For the broader layering rationale, see
   copies its English unless `config/l10n/identical-<lang>.txt` names it.
 - What a model reads is not translated: system prompts, tool descriptions and
   tool results stay in English, as do the tokens a model's output is matched
-  against (route labels, intent classes). The system rows a chat shows (a tool
+  against (route labels, intent classes). A built-in tool's description is
+  also shown to the person, so the screens take a translated copy from
+  `BUILT_IN_TOOL_DESCRIPTIONS`, whose English string a test holds equal to what
+  the model reads. The system rows a chat shows (a tool
   call you denied, how a run ended) are written in the interface language when
   saved, through `ChatSystemRows` or the run's own copy, and kept as written:
   the model reads them in the language of the conversation. The hidden rows the
@@ -164,6 +167,13 @@ For the broader layering rationale, see
   nodes, a copy — comes from `DefaultNames` and is stored as written, in the
   language of the moment. Never compare a stored name with a literal: a new
   chat is recognised by `DefaultNames.isNewChat`, in every shipped language.
+- Every character the interface shows is in the bundled fonts, Inter and
+  JetBrains Mono — cut to the characters of `config/fonts/characters.txt` by
+  `config/fonts/subset_fonts.py` — or `config/fonts/uncovered-characters.txt`
+  names it with the reason; a character outside the fonts is drawn by the
+  system font in the middle of a line. A new symbol or a language in another
+  script goes into the list and the fonts are cut again, from the same upstream
+  versions. `BundledFontCoverageTest` holds it.
 
 ## Dependency injection (Hilt)
 
