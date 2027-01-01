@@ -3,6 +3,7 @@ package app.knotwork.android.presentation.ui.prompts
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.knotwork.android.R
+import app.knotwork.android.di.IoDispatcher
 import app.knotwork.android.domain.constants.PromptPresetConstants
 import app.knotwork.android.domain.models.NodeType
 import app.knotwork.android.domain.models.PromptPackCandidate
@@ -13,14 +14,20 @@ import app.knotwork.android.domain.repositories.PromptPresetRepository
 import app.knotwork.android.domain.services.DefaultNames
 import app.knotwork.android.domain.usecases.SavePromptAsPresetUseCase
 import app.knotwork.android.domain.usecases.promptpack.ExportPromptPackUseCase
+import app.knotwork.android.domain.usecases.promptpack.ExportedPromptPack
 import app.knotwork.android.domain.usecases.promptpack.ImportPromptPackUseCase
 import app.knotwork.android.domain.usecases.promptpack.PromptPackCollisionChoice
 import app.knotwork.android.domain.usecases.promptpack.PromptPackImportResult
 import app.knotwork.android.domain.usecases.promptpack.ResolvePromptPackCollisionUseCase
+import app.knotwork.android.presentation.ui.common.PickedDocument
+import app.knotwork.android.presentation.ui.common.PickedDocumentSave
 import app.knotwork.android.presentation.ui.common.UiText
+import app.knotwork.android.presentation.ui.common.messageOr
+import app.knotwork.android.presentation.ui.common.saveText
 import app.knotwork.android.presentation.ui.orchestrator.OrchestratorErrorText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,7 +57,17 @@ class PromptLibraryViewModel @Inject constructor(
     private val resolvePromptPackCollisionUseCase: ResolvePromptPackCollisionUseCase,
     private val exportPromptPackUseCase: ExportPromptPackUseCase,
     private val defaultNames: DefaultNames,
+    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
+
+    /**
+     * The rendered prompt the document picker is open for, from the picker's launch
+     * ([consumePendingExport]) until the picked document arrives ([exportTo]) or the
+     * pick is cancelled. Held here so a rotation while the picker is open keeps it: the
+     * screen used to keep it in composition, lost it, and left the file the picker had
+     * created empty.
+     */
+    private var awaitingExport: ExportedPromptPack? = null
 
     private val _uiState = MutableStateFlow(
         PromptLibraryUiState(availableVariables = computeAvailableVariables(promptVariableProviders)),
@@ -211,12 +228,45 @@ class PromptLibraryViewModel @Inject constructor(
     }
 
     /**
-     * Clears the parked export the moment the picker is launched, so a
-     * recomposition or configuration change cannot fire it twice for the
-     * same payload.
+     * Takes the parked export out of [PromptLibraryUiState.pendingExport] the moment
+     * the picker is launched, so a recomposition or configuration change cannot fire
+     * it twice for the same payload, and holds it until the picked document arrives
+     * ([exportTo]) or the pick is cancelled ([cancelExport]).
      */
     fun consumePendingExport() {
+        awaitingExport = _uiState.value.pendingExport
         _uiState.update { it.copy(pendingExport = null) }
+    }
+
+    /** Drops the held export: the user backed out of the document picker. */
+    fun cancelExport() {
+        awaitingExport = null
+    }
+
+    /**
+     * Writes the held export into [picked], the document the user picked, and confirms
+     * it ([onExported]) or reports the failure.
+     *
+     * The picker has already created the document, so an export that does not finish
+     * removes it again: the rendered prompt did not survive a process death while the
+     * picker was open, the document would not open, or the write failed. When the
+     * document is still there, the message names it.
+     *
+     * @param picked The document the picker created.
+     */
+    fun exportTo(picked: PickedDocument) {
+        val export = awaitingExport
+        awaitingExport = null
+        viewModelScope.launch {
+            when (val outcome = picked.saveText(export?.content, ioDispatcher)) {
+                is PickedDocumentSave.Saved -> onExported(export?.displayName.orEmpty())
+                is PickedDocumentSave.Failed -> {
+                    // Its own words, not the import's "could not be read": the user asked to save a file.
+                    val message = outcome.messageOr(UiText(R.string.prompts_export_unwritable))
+                    _uiState.update { it.copy(snackbar = PromptLibrarySnackbar(message)) }
+                }
+            }
+        }
     }
 
     /** Reports a completed export. */
@@ -233,17 +283,6 @@ class PromptLibraryViewModel @Inject constructor(
     /** Reports a document the platform would not let us read. */
     fun onFileUnreadable() {
         _uiState.update { it.copy(snackbar = PromptLibrarySnackbar(UiText(R.string.prompts_import_unreadable))) }
-    }
-
-    /**
-     * Reports a document that could not be written.
-     *
-     * Its own message rather than [onFileUnreadable]'s: the user just asked to
-     * save a file, and being told it "could not be read" describes an
-     * operation they did not perform.
-     */
-    fun onExportFailed() {
-        _uiState.update { it.copy(snackbar = PromptLibrarySnackbar(UiText(R.string.prompts_export_unwritable))) }
     }
 
     /** Dismisses whichever import dialog is open, deciding nothing. */

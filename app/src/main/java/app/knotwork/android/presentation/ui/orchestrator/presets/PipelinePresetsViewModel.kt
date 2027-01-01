@@ -3,17 +3,22 @@ package app.knotwork.android.presentation.ui.orchestrator.presets
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.knotwork.android.R
+import app.knotwork.android.di.IoDispatcher
 import app.knotwork.android.domain.models.PipelinePreset
 import app.knotwork.android.domain.models.PresetCategory
 import app.knotwork.android.domain.pipelineio.PipelinePresetJsonSerializer
 import app.knotwork.android.domain.repositories.PipelinePresetRepository
 import app.knotwork.android.domain.usecases.LoadPipelineFromPresetUseCase
-import app.knotwork.android.domain.usecases.SavePipelineAsPresetUseCase
 import app.knotwork.android.presentation.state.TransientMessageRelay
+import app.knotwork.android.presentation.ui.common.PickedDocument
+import app.knotwork.android.presentation.ui.common.PickedDocumentSave
 import app.knotwork.android.presentation.ui.common.UiText
+import app.knotwork.android.presentation.ui.common.messageOr
+import app.knotwork.android.presentation.ui.common.saveText
 import app.knotwork.android.presentation.ui.orchestrator.OrchestratorErrorText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,9 +53,18 @@ import javax.inject.Inject
 class PipelinePresetsViewModel @Inject constructor(
     private val pipelinePresetRepository: PipelinePresetRepository,
     private val loadPipelineFromPresetUseCase: LoadPipelineFromPresetUseCase,
-    @Suppress("unused") private val savePipelineAsPresetUseCase: SavePipelineAsPresetUseCase,
     private val transientMessageRelay: TransientMessageRelay,
+    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
+
+    /**
+     * The preset the manager's document picker is open for, from the picker's launch
+     * ([holdForExport]) until the picked document arrives ([exportTo]) or the pick is
+     * cancelled. Held here so a rotation while the picker is open keeps it: the screen
+     * used to keep it in composition, lost it, and left the file the picker had
+     * created empty.
+     */
+    private var awaitingExport: PipelinePreset? = null
 
     private val _uiState = MutableStateFlow(PipelinePresetsUiState())
 
@@ -190,10 +204,53 @@ class PipelinePresetsViewModel @Inject constructor(
 
     /**
      * Renders [preset] as a JSON document suitable for sharing or for
-     * dropping into `assets/presets/pipelines/`. Pure synchronous call —
-     * the heavy lifting is the surrounding SAF flow on the screen.
+     * dropping into `assets/presets/pipelines/`. Pure synchronous call;
+     * [exportTo] writes it into the document the user picked.
      */
     fun exportPresetToJson(preset: PipelinePreset): String = PipelinePresetJsonSerializer.serialize(preset)
+
+    /**
+     * Holds [preset] while the manager's document picker is open for it.
+     *
+     * @param preset The preset the user chose to export.
+     */
+    fun holdForExport(preset: PipelinePreset) {
+        awaitingExport = preset
+    }
+
+    /** Drops the held preset: the user backed out of the document picker. */
+    fun cancelExport() {
+        awaitingExport = null
+    }
+
+    /**
+     * Writes the held preset into [picked], the document the user picked, and confirms
+     * it; a failure surfaces through [PipelinePresetsUiState.errorMessage].
+     *
+     * The picker has already created the document, so an export that does not finish
+     * removes it again: the preset did not survive a process death while the picker was
+     * open, the document would not open, or the write failed. When the document is still
+     * there, the message names it.
+     *
+     * @param picked The document the picker created.
+     */
+    fun exportTo(picked: PickedDocument) {
+        val preset = awaitingExport
+        awaitingExport = null
+        viewModelScope.launch {
+            val outcome = picked.saveText(preset?.let { exportPresetToJson(it) }, ioDispatcher)
+            _uiState.update { state ->
+                when (outcome) {
+                    is PickedDocumentSave.Saved -> state.copy(
+                        feedbackMessage = UiText(R.string.orchestrator_preset_exported),
+                    )
+                    is PickedDocumentSave.Failed -> state.copy(
+                        errorMessage = outcome.messageOr(UiText(R.string.orchestrator_preset_export_failed)),
+                    )
+                }
+            }
+        }
+    }
 
     /**
      * Looks up a preset (bundled or user-owned) by id without touching

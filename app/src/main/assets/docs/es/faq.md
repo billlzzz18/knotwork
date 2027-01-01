@@ -1,4 +1,4 @@
-<!-- translation of docs/faq.md, sha256 9014b36abf2b6d1e57c85e163f530c2b14450f44eaa327e0997a59b389ccb4c6 -->
+<!-- translation of docs/faq.md, sha256 7e3e65158e5aad709df1d81c24af928b9c4be552cd912f5026bab305fb2d9674 -->
 <!-- en: frequently-asked-questions -->
 # Preguntas frecuentes
 
@@ -561,14 +561,15 @@ Lo que la app no hace hoy. Cada punto dice qué lo cambiaría.
   alcance de cualquier app; llamar a una requiere un permiso que Android reserva
   a las apps privilegiadas del sistema, y nada en el plan cambia eso para una
   instalación normal.
-- **La búsqueda en memoria funciona en inglés.** El modelo de embeddings local
-  ve datos sin relación escritos en ruso como casi copias unos de otros, así que
-  una búsqueda en memoria conserva uno de ellos por ejecución y descarta el resto
-  como duplicados. Los datos fijados nunca se descartan así. Otros idiomas, el
-  español incluido, no se han medido. OpenAI como **Modelo de embeddings** es
-  multilingüe según su fabricante (no se ha medido aquí) y envía a OpenAI el
-  texto de tus recuerdos. Cambiar el modelo local significa incluir uno
-  multilingüe, y eso no está decidido.
+- **La búsqueda en memoria se ha medido en tres idiomas.** El modelo de
+  embeddings local se entrenó con 16 idiomas y puede encontrar un dato escrito en
+  un idioma distinto del de la pregunta. Lo probamos con datos en inglés, ruso y
+  español: el dato correcto estaba entre los cinco primeros en 27 de 30 preguntas
+  cuando todos los datos estaban en el idioma de la pregunta, y en 23 de 30 cuando
+  cada dato estaba guardado en los tres idiomas y valía cualquiera de sus
+  versiones. Otros idiomas no se han medido. OpenAI como
+  **Modelo de embeddings** es multilingüe según su fabricante (no se ha medido
+  aquí) y envía a OpenAI el texto de tus recuerdos.
 - **Los archivos de pipeline no son un contrato de compatibilidad antes de la
   1.0.** La marca de versión es una señal, no una promesa, y no existe ninguna
   migración al importar. Consulta [README § Pre-release

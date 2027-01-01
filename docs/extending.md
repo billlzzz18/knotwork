@@ -409,11 +409,11 @@ can never diverge. An unparsable call must fall back to the strictest risk.
 
 If you want a third-party app to be able to call your tool through the
 system [`AppFunctionManager`](https://developer.android.com/reference/android/app/appfunctions/AppFunctionManager),
-add an `@AppFunction` method to the app's one entry point,
+add an `@AppFunctionDeclaration` method to the app's one entry point,
 [`AgentAppFunctionService`](../app/src/main/java/app/knotwork/android/data/tools/local/appfunctions/AgentAppFunctionService.kt)
 — an abstract `AppFunctionService` annotated `@AppFunctionServiceEntryPoint`
 ([`androidx.appfunctions`](https://developer.android.com/ai/appfunctions/add-appfunctions),
-still alpha). The AppFunctions compiler generates the concrete
+not yet stable). The AppFunctions compiler generates the concrete
 `KnotworkAppFunctionService` and its dispatch from it; you do **not** add a
 second entry point or write a manual router. Android 16 and later only.
 
@@ -424,6 +424,13 @@ system apps only — so in practice the caller that reaches your function
 is a system assistant, not an arbitrary app from the store. Publish the
 function anyway if it belongs in that catalogue, but do not expect a
 peer app to invoke it.
+
+A function declared without `@AppFunctionAccessLevel` takes the broadest
+level, `ACCESS_LEVEL_ANDROID_TRUSTED`: any caller allowed to hold
+`EXECUTE_APP_FUNCTIONS`. The annotation (still experimental) narrows it to
+`ACCESS_LEVEL_SYSTEM` or `ACCESS_LEVEL_SELF`. `search` keeps the default on
+purpose, and a new function does the same unless narrowing it is decided
+for a reason.
 
 Only expose tools that are safe to run on behalf of an unknown caller —
 typically `READ_ONLY` operations. `schedule_task` and `delegate_task`
@@ -460,7 +467,7 @@ of them at once without touching trigger or Quick-Settings work.
    }
    ```
 2. **Declare the function on the entry point.** Inject the class into
-   `AgentAppFunctionService` and add a one-line `@AppFunction` method that
+   `AgentAppFunctionService` and add a one-line `@AppFunctionDeclaration` method that
    delegates to it. With `isDescribedByKDoc = true` the method's KDoc
    becomes the description the calling agent reads — write it for that
    agent, and name parameters in plain words (a KDoc link reaches it as
@@ -475,7 +482,7 @@ of them at once without touching trigger or Quick-Settings work.
     * @param arg What to do it to. Must not be blank.
     * @return The result, as plain text.
     */
-   @AppFunction(isDescribedByKDoc = true)
+   @AppFunctionDeclaration(isDescribedByKDoc = true)
    suspend fun doThing(arg: String): String = myAppFunction.run(arg)
    ```
 3. **The compiler does the rest.** The
@@ -683,12 +690,20 @@ ask the same catalog, so none of them can name a model a run would not use.
 A provider Koog lists gets an entry in
 [`KoogModelMapper`](../app/src/main/java/app/knotwork/android/data/engine/KoogModelMapper.kt):
 its default and the models it offers, as Koog's own constants — never an
-`LLModel` built by hand, since Koog's client routes by a constant's
+`LLModel` built there by hand, since Koog's client routes by a constant's
 capabilities. A provider whose model is typed needs no entry; give it a default
 in `KoogCloudModelCatalog` only if it has one. `CloudModelListGuardTest` then
 holds the list against Koog's catalogue: every chat constant Koog declares for
 the provider is offered or left out in the test with a reason, so a Koog upgrade
 fails the build until its new models are sorted.
+
+A model the provider serves and Koog does not name yet is an entry of
+[`ProviderPageModel`](../app/src/main/java/app/knotwork/android/data/engine/ProviderPageModel.kt):
+a copy of the closest Koog constant under the new id, with the limits the
+provider's page gives, the page's address and the day it was read. Read the
+page for the endpoints and the inputs as well, because the copy keeps the
+constant's. The same guard fails the build once Koog declares the model: offer
+Koog's constant then and delete the entry.
 
 ### 3.4. Store the API key securely
 
@@ -794,9 +809,12 @@ Return `false` when you have no evidence, and say why in the KDoc:
 - **A client that never emits a finish reason** (Koog's Ollama client) —
   returning `true` fails *every healthy run*, because absence carries no
   information.
-- **A client you could not test** (Anthropic, whose parser rejected the
-  crafted SSE fixture) — the existing entries record "excluded pending
-  measurement" rather than a guess, and so should yours.
+- **A client that raises on a cut** (Anthropic's) — there is nothing to
+  look for: `CloudStreamEnd.isCutOff` recognises the exception, and every
+  caller reports it in the same words.
+- **A server you could not test** (OpenRouter, Groq, a server the user
+  runs) — the existing entries record "excluded pending measurement" rather
+  than a guess, and so should yours.
 
 The answer can depend on the model, not only the provider: Koog's OpenAI
 client sends a model that supports only the Responses API through that API,
@@ -809,7 +827,12 @@ To measure it, point the client's `baseUrl` at a local socket stub from a
 JVM test and cut the socket mid-stream: the Koog clients accept `baseUrl`
 in their settings, so this exercises the real SSE branch on the same
 engine the device uses. Compare the terminal frame of a cut stream
-against a complete one. Whatever you conclude, write the evidence into
+against a complete one. Then look up the finish reasons the provider
+documents and check that `CloudStreamEnd` knows each of them: whole, length
+limit, refusal or interruption. One it does not know lets the answer through
+with a console line, so a refusal under a new name would pass as an answer.
+Add the provider to the lists of `CloudAnswerEndEndToEndTest`, which runs the
+three callers on them. Whatever you conclude, write the evidence into
 the KDoc entry — the table is only trustworthy while every row says what
 it is based on.
 
@@ -1455,9 +1478,12 @@ full memory lifecycle these vectors flow through is documented in
 > **Dimension warning.** Vectors from different providers are **not**
 > comparable — switching the active provider strands every chunk embedded
 > under the old one in a foreign space (cosine collapses to ~0) until they
-> are re-embedded. The app handles this with the `needsReembedding` flag
-> and the background re-embed worker (see §2.1 in `architecture.md`); your
-> provider just needs to report an honest `dimension`.
+> are re-embedded. After a switch that is the user's step: Settings → Memory
+> shows a banner with a **Re-embed** button. The app recomputes by itself, in
+> the background, only the chunks marked `needsReembedding`: imported from
+> another provider, or left by the on-device model before the multilingual one
+> (see §2.1 in `architecture.md`). Your provider just needs to report an honest
+> `dimension`.
 
 ### 6.1. Implement the `EmbeddingProvider` interface
 
@@ -1470,6 +1496,16 @@ implementing
   change it once shipped).
 - `displayName` — the label shown in the Settings → Memory picker.
 - `dimension` — the exact vector length the backend produces.
+- `similarityScale` — what a cosine similarity means between two of your
+  vectors ([`EmbeddingSimilarityScale`](../app/src/main/java/app/knotwork/android/domain/services/EmbeddingSimilarityScale.kt)):
+  from which score a stored fact is worth comparing with a new one, from which
+  two facts are taken for one without reading them, from which your model
+  cannot tell two facts apart, and from which a memory answers a question (the
+  default of **Similarity threshold** and the range of its slider). Embedders
+  differ widely here, so the property has no default. Measure it on labelled
+  pairs of facts (`app/src/test/resources/memory/supersede_pairs_source.json` has
+  some) and on questions with their answers. A scale that is too loose loses
+  facts: they are skipped as repeats of others.
 - `isAvailable()` — return `false` when required configuration is missing
   (no API key, no server URL). The resolver then falls back to the
   always-present on-device default instead of returning a provider that
@@ -1480,13 +1516,13 @@ implementing
 
 Cloud-shaped providers can reuse the `KoogEmbedderFactory` seam (see
 `CloudEmbeddingProvider` / `OllamaEmbeddingProvider`), which already maps
-`List<Double> → FloatArray` and falls back to on-device USE when
+`List<Double> → FloatArray` and falls back to the on-device model when
 unconfigured.
 
 ### 6.2. Add the id constant
 
 Add the new id as a `const val` in the `EmbeddingProvider` companion
-object (alongside `ID_USE` / `ID_OPENAI_3_SMALL` / `ID_OLLAMA`). This is
+object (alongside `ID_MUSE` / `ID_OPENAI_3_SMALL` / `ID_OLLAMA`). This is
 the single source of truth shared by the DI binding, the resolver
 fallback, and `SettingsDefaults`.
 
@@ -1523,7 +1559,7 @@ backend needs credentials (API key / base URL), add that field under
   `EmbeddingException`). Mock the transport / Koog client; do not hit a
   real network.
 - A `EmbeddingProviderResolver` test asserting your id resolves to your
-  provider when active and available, and falls back to `ID_USE` when it
+  provider when active and available, and falls back to `ID_MUSE` when it
   is not (the resolver's two fallback branches).
 
 ---
@@ -1615,9 +1651,9 @@ double-check it for every recipe in this guide.**
 | A new `NodeType`             | `domain/models/NodeType.kt` · a new `NodeExecutor` implementation · `domain/engine/executors/NodeExecutorFactory.kt` · `domain/models/NodeContextConfig.kt` (`defaultForType`) · `domain/models/PipelineGraph.kt` (`validate`, if special invariants) · `catalog/.../res/values/strings_node_types.xml` (name + one-line description) and `catalog/.../pipelineeditor/NodeTypeText.kt` (`NodeType.text`) · `buildtools/BrowserEditorConstantsGenerator.kt` (`NODE_TYPE_META`) + run `./gradlew :app:generateBrowserEditorConstants` · `buildtools/CookbookDocsGenerator.kt` (`NODE_DOC_META` + a `FIELD_REACH` entry per config field) + run `./gradlew :app:generateCookbookDocs` · **`pipeline-editor.html`** (`defaultContextConfig`, optional `DEFAULT_SYSTEM_PROMPTS`; for typed config also `defaultRichConfig` / `richToFlat` / `encodeRichEnvelope` / `decodeRichEnvelope` / `deriveRichFromFlat` / `renderFormFields` / `validateRichConfig`) · executor unit test · `GraphExecutionEngineTest` |
 | A node type that **references another entity by id** (`PIPELINE` / `SKILL`) | the flat `NodeModel` field (`targetPipelineId` / `skillId`) · `domain/pipelineio/PipelineJsonSerializer.kt` (emit + read the id in the flat `config` block) · `domain/models/PipelineGraph.kt` (`validate` → `MissingTargetPipeline` / `MissingSkill`) · `domain/services/PipelineCompositionValidator.kt` (transitive cycle / depth) · **`pipeline-editor.html`** (flat `config` key in `exportToJson`/`importFromJson`, reference form, self-ref + unresolved-id validation, node badge) · `PipelineJsonSerializerTest` round-trip |
 | A new field on a `NodeConfig` (catalog) | `catalog/.../pipelineeditor/NodeConfig.kt` · the type's form body (`NodeConfigModelForms.kt`, `NodeConfigFlowForms.kt` or `NodeConfigTargetForms.kt`) + `NodeConfigValidation.kt` if it is edited · `presentation/ui/pipeline/editor/config/NodeConfigCodec.kt` (encode/decode, and `apply` if it must reach the runtime) · `buildtools/CookbookDocsGenerator.kt` (`FIELD_REACH` — generation fails without it) + run `./gradlew :app:generateCookbookDocs` · `CookbookRuntimeReachTest` checks the published verdict against the codec · **`pipeline-editor.html`** envelope encode/decode so the field round-trips — and, if its verdict is `RoundTripOnly`, **no** control in `renderFormFields`: `verifyBrowserEditorConstants` fails on a form control for a field no run reads. A `Runtime` field needs the whole chain instead — read from the flat `config` in `importFromJson`, set in `deriveRichFromFlat`, a control in `renderFormFields`, written by `encodeRichEnvelope` and `richToFlat`, exported by `exportToJson`, and never read from the envelope in `decodeRichEnvelope` (the one exception is the closed `LEGACY_ENVELOPE_FALLBACK` list in `BrowserEditorRuntimeFieldGuard`, for files older editors wrote); the same task names the missing link. The browser's import may read only `config` keys the app's importer reads (`CONFIG_KEYS` in `PipelineJsonSerializer`) — `BrowserEditorImportParityGuard` |
-| A new `Tool`                 | a new `LocalToolExecutor` implementation · `di/LocalToolsModule.kt` (`@Binds @IntoMap @StringKey`) · declare `ToolRisk` correctly · executor unit test · optional Compose test if new UI                                                                            |
-| A new **workspace tool**     | a new `LocalToolExecutor` that goes through `AgentWorkspace` (never raw `File`) · `di/LocalToolsModule.kt` (`@Binds @IntoMap @StringKey`) · risk tier in `ToolRepositoryImpl` built-in list · `docs/user-guide.md` (built-in-tools table) · executor unit test against a `@TempDir`-backed `AgentWorkspace` (happy path + `../` traversal + quota/not-found) |
-| A new callee-side AppFunction | an injectable logic class under `data/tools/local/appfunctions/` · a one-line `@AppFunction(isDescribedByKDoc = true)` method on `AgentAppFunctionService` (KDoc written for the calling agent) · logic-class unit test · scenario in `AppFunctionsEndToEndTest` |
+| A new `Tool`                 | a new `LocalToolExecutor` implementation · `di/LocalToolsModule.kt` (`@Binds @IntoMap @StringKey`) · declare `ToolRisk` correctly · its description in `res/values*/strings_tool_descriptions.xml` and `BUILT_IN_TOOL_DESCRIPTIONS` (`BuiltInToolDescriptionsTest`) · executor unit test · optional Compose test if new UI |
+| A new **workspace tool**     | a new `LocalToolExecutor` that goes through `AgentWorkspace` (never raw `File`) · `di/LocalToolsModule.kt` (`@Binds @IntoMap @StringKey`) · risk tier in `ToolRepositoryImpl` built-in list · its description in `res/values*/strings_tool_descriptions.xml` and `BUILT_IN_TOOL_DESCRIPTIONS` · `docs/user-guide.md` (built-in-tools table) · executor unit test against a `@TempDir`-backed `AgentWorkspace` (happy path + `../` traversal + quota/not-found) |
+| A new callee-side AppFunction | an injectable logic class under `data/tools/local/appfunctions/` · a one-line `@AppFunctionDeclaration(isDescribedByKDoc = true)` method on `AgentAppFunctionService` (KDoc written for the calling agent) · logic-class unit test · scenario in `AppFunctionsEndToEndTest` |
 | A new cloud provider         | `domain/models/CloudProvider.kt` · `data/engine/KoogClientFactory.kt` · `data/engine/KoogCloudLlmModelResolver.kt` · `data/engine/KoogModelMapper.kt` (a provider Koog lists) · `data/local/ApiKeyManager.kt` · `domain/models/ProviderSummary.kt` (`ProviderId` — the Settings provider list and picker) · **`domain/engine/CloudStreamEnd.kt`** (`reportsFinishReason` — exhaustive `when`, decide it by measurement per §3.6) · `docs/user-guide.md` (the truncated-answer table under Settings → Models) · factory / resolver unit tests · `CloudStreamEndTest` |
 | A new prompt variable        | a new `PromptVariableProvider` implementation · `di/PromptTemplateModule.kt` (`@Binds @IntoSet`) · **`pipeline-editor.html`** (`PROMPT_VARIABLES`) · `docs/user-guide.md` (variables table) · provider unit test · `PromptTemplateEngine` round-trip test           |
 | A new bundled pipeline preset | a JSON file under `assets/presets/pipelines/` · `PipelinePresetCatalogValidationTest.expectedFileNames` · `BundledPresetCatalog.DISPLAY_ORDER` (unless `internal`) · its texts in every `assets/presets/l10n/<language>.json` (§5.5) · run `./gradlew :app:generateBrowserEditorConstants` (`BUILTIN_PIPELINE_PRESETS` is generated) · catalogue + `PipelinePresetIntegrationTest` already cover the directory |

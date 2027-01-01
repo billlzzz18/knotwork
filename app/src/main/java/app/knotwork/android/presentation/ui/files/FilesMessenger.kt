@@ -44,6 +44,17 @@ class FilesMessenger @Inject constructor(
     }
 
     /**
+     * Surfaces a save-as that failed and left the document the user picked where it is,
+     * empty or incomplete as far as the app can tell: the user needs its name to look
+     * and remove it.
+     *
+     * @param fileName The left document's name.
+     */
+    fun fileLeft(fileName: String) {
+        relay.post(UiText.Dynamic(context.getString(R.string.export_empty_file_left, fileName)))
+    }
+
+    /**
      * Reports the outcome of staging files for the system share sheet.
      *
      * Staging silently drops a file it cannot write, so a partial failure opened

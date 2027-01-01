@@ -11,8 +11,14 @@ import app.knotwork.android.domain.usecases.workspace.ImportMode
 import app.knotwork.android.domain.usecases.workspace.ListWorkspaceUseCase
 import app.knotwork.android.domain.usecases.workspace.PreviewWorkspaceFileUseCase
 import app.knotwork.android.domain.usecases.workspace.StageWorkspaceFileForShareUseCase
+import app.knotwork.android.presentation.ui.common.PickedDocument
+import app.knotwork.android.presentation.ui.common.PickedDocumentSave
+import app.knotwork.android.presentation.ui.common.UnwrittenDocument
+import app.knotwork.android.presentation.ui.common.save
+import app.knotwork.android.presentation.ui.common.saveText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,7 +27,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import javax.inject.Inject
@@ -304,14 +312,33 @@ class FilesViewModel @Inject constructor(
     }
 
     /**
-     * Completes a save-as by streaming the previously-chosen file into [sink].
-     * Suspends until the export finishes so the caller can keep [sink] open
-     * (and close it) for the whole write. The caller owns and closes [sink].
+     * Completes a save-as by streaming the previously-chosen file into [picked], the
+     * document the user picked. Once started it runs to its end, and says how it failed,
+     * even if the caller is cancelled.
+     *
+     * The picker has already created the document, so a save-as that does not finish
+     * removes it again and says so: the chosen path did not survive a process death
+     * while the picker was open, the workspace file is gone, the document would not
+     * open, or the copy broke off. An existing document is opened, and so emptied, only
+     * once there is a byte to write.
+     *
+     * @param picked The document the picker created.
      */
-    suspend fun completeSaveAs(sink: OutputStream) {
-        val path = pendingSavePath ?: return
+    suspend fun completeSaveAs(picked: PickedDocument) = withContext(NonCancellable) {
+        val path = pendingSavePath
         pendingSavePath = null
-        if (!exportTo(path, sink)) messages.failure(R.string.files_message_export_failed)
+        val outcome = if (path == null) {
+            picked.saveText(text = null)
+        } else {
+            picked.save { sink -> if (!exportTo(path, sink)) throw IOException("the workspace file was not copied") }
+        }
+        if (outcome is PickedDocumentSave.Failed) {
+            when (val left = outcome.document) {
+                UnwrittenDocument.Removed, UnwrittenDocument.Untouched ->
+                    messages.failure(R.string.files_message_export_failed)
+                is UnwrittenDocument.Left -> messages.fileLeft(left.fileName)
+            }
+        }
     }
 
     /** Stage a single file and ask the screen to offer it to the share sheet. */
@@ -353,7 +380,7 @@ class FilesViewModel @Inject constructor(
 
     /**
      * Streams the workspace file at [path] into [sink] through the export use
-     * case — the save-as destination `FilesScreen` opened.
+     * case — the destination of a save-as.
      *
      * @return `true` on success, `false` on a typed failure or I/O error.
      */

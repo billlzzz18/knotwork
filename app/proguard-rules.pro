@@ -97,8 +97,10 @@
 
 # ─── MediaPipe + LiteRT (native + reflection) ────────────────────────────────
 # JNI bindings reach into Java classes by name; R8 cannot follow native frame.
-# LiteRT-LM ships under `com.google.ai.edge`; no dependency has
-# `org.tensorflow.lite` classes, so no keep rule names that package.
+# LiteRT-LM ships under `com.google.ai.edge`. The LiteRT modules it brings also
+# carry the `org.tensorflow.lite` interpreter API. Neither LiteRT-LM nor the app
+# calls it, so no rule here names that package: R8 drops it but for two classes
+# the modules' own rules keep.
 -keep class com.google.mediapipe.** { *; }
 -keep class com.google.ai.edge.** { *; }
 -dontwarn com.google.mediapipe.**
@@ -143,10 +145,11 @@
 # What the platform loads BY NAME is the service KSP generates from the entry point
 # (`data.tools.local.appfunctions.KnotworkAppFunctionService`), bound through the
 # manifest — which is what keeps it. The service reaches its inventory and the
-# `@AppFunction` methods by ordinary calls, so R8 may rename those. The rule below
-# keeps the library's whole package as well: it still ships the older auto-merged
-# services and their name-loaded aggregated classes, unused here, and its consumer
-# rules keep `@AppFunctionSerializable` types by annotation. `verify<Variant>Instantiable`
+# `@AppFunctionDeclaration` methods by ordinary calls, so R8 may rename those. The rule
+# below keeps the library's whole package as well. It was written while the library
+# shipped older auto-merged services and their name-loaded aggregated classes; 1.0.0-rc01
+# ships neither, and whether the rule can narrow now has not been measured. The library's
+# consumer rules keep `@AppFunctionSerializable` types by annotation. `verify<Variant>Instantiable`
 # checks the generated service is in the dex under its own name. (Four rules here
 # once named the interfaces and the annotation in packages the library does not
 # use, and matched nothing.)

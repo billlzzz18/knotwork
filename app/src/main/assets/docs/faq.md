@@ -477,14 +477,15 @@ What the app does not do today. Each item says what would change it.
 - **Tools from other apps are not picked up.** Publishing AppFunctions is open
   to any app; calling one needs a permission Android reserves for privileged
   system apps, and nothing on the roadmap changes that for an ordinary install.
-- **Memory search works in English.** The on-device embedding model sees
-  unrelated facts written in Russian as near-copies of each other, so a memory
-  search keeps one of them per run and drops the rest as duplicates. Pinned
-  facts are never dropped this way. Other languages have not been measured.
-  OpenAI as the **Embedding model** is multilingual by its maker's account —
-  not measured here — and sends the text of your memories to OpenAI. Changing
-  the on-device model means shipping a multilingual one, which has not been
-  decided.
+- **Memory search has been measured in three languages.** The on-device
+  embedding model was trained on 16 languages and can find a fact written in
+  another language than the question. We tried it on facts in English, Russian and
+  Spanish: the right one was among the first five for 27 of 30 questions when all
+  facts were in the question's language, and for 23 of 30 when every fact was
+  stored in all three languages and any of its versions counted. Other languages
+  have not been measured. OpenAI as the
+  **Embedding model** is multilingual by its maker's account — not measured here —
+  and sends the text of your memories to OpenAI.
 - **Pipeline files are not a compatibility contract before 1.0.** The version
   stamp is a marker, not a promise, and no import-time migration exists. See
   [README § Pre-release notice](../README.md#pre-release-notice).
